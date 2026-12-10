@@ -11,6 +11,7 @@ class AlarmReceiver:android.content.BroadcastReceiver(){
   if(i.action=="com.shiftalarm.app.QUICK_ALARM") c.getSharedPreferences("quick_alarm",0).edit().remove("time").apply()
   val service=Intent(c,AlarmService::class.java).putExtra("title",i.getStringExtra("title")?:"근무 알람")
   service.putExtra("alarm_key",if(i.action=="com.shiftalarm.app.QUICK_ALARM")"quick" else (i.getStringExtra("alarm_key")?:""))
+  service.putExtra("alarm_config",i.getStringExtra("alarm_config"))
   // Wake a locked screen briefly so the full-screen alarm notification can appear.
   try {
    @Suppress("DEPRECATION")

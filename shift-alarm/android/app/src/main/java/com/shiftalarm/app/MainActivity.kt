@@ -70,6 +70,9 @@ class MainActivity:Activity(){
   quickRow.addView(up,LinearLayout.LayoutParams(dp(58),dp(52)))
   quick.addView(quickRow)
   quick.addView(btn("이 시간으로 알람 설정"){setQuickAlarm(minutes)},inset(0,10,0,0))
+  val quickSound=AlarmAudio.spec(this,quickConfig())
+  quick.addView(text("알람음: "+(if(quickSound.uri==null)"무음" else quickSound.title)+" · ${quickSound.volume}%"+(if(quickSound.vibrate)" · 진동" else "")+(if(quickConfig().optBoolean("challenge",false))" · 미션" else ""),12,false,gray),inset(0,8,0,0))
+  quick.addView(btn("알람음 · 미션 설정"){quickSettingsDialog()},inset(0,4,0,0))
   val quickAt=quickPrefs.getLong("time",0L)
   if(quickAt>System.currentTimeMillis()){
    quick.addView(text("예약됨: "+java.time.Instant.ofEpochMilli(quickAt).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M월 d일 HH:mm")),13,false,gray),inset(0,10,0,4))
@@ -145,6 +148,7 @@ class MainActivity:Activity(){
  private fun quickIntent():PendingIntent {
   val intent=Intent(this,AlarmReceiver::class.java).setAction("com.shiftalarm.app.QUICK_ALARM")
    .putExtra("title","빠른 알람")
+   .putExtra("alarm_config",quickConfig().toString())
   return PendingIntent.getBroadcast(this,991711,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
  }
  private fun cancelQuickAlarm(){
@@ -172,7 +176,7 @@ class MainActivity:Activity(){
   AlertDialog.Builder(this).setTitle("근무 반복 패턴").setView(view).setNegativeButton("취소",null).setPositiveButton("저장"){_,_->try{LocalDate.parse(anchor.text.toString());val arr=pattern.text.toString().split(",").map{it.trim()};require(arr.isNotEmpty()&&arr.all{it in Engine.shiftTypes(j)});j.put("anchor",anchor.text.toString());j.put("pattern",JSONArray(arr));Engine.save(this,j);Engine.schedule(this);showHome()}catch(_:Exception){Toast.makeText(this,"날짜와 근무 이름을 확인해 주세요",Toast.LENGTH_LONG).show()}}.show()
  }
  private fun showRules(){init("알람 규칙");body.addView(btn("+ 새 알람 규칙") {ruleDialog(null)},inset(0,0,0,14));body.addView(text("고정 시각 또는 근무 시작 기준으로 알람을 지정합니다. 야간 근무처럼 자정을 넘기는 일정도 지원해요.",13,false,gray),inset(0,0,0,15))
-  val arr=Engine.data(this).getJSONArray("rules");for(i in 0 until arr.length()){val r=arr.getJSONObject(i);val item=card();val line=layout(false).apply{gravity=Gravity.CENTER_VERTICAL};val name=layout();name.addView(text(r.getString("name"),16,true));val desc="${r.getString("shift")} · "+if(r.getString("mode")=="fixed")(when(r.getInt("minute")/1440){0->"당일 ";1->"다음 날 ";else->"이틀 뒤 "}+"%02d:%02d".format(Math.floorMod(r.getInt("minute"),1440)/60,Math.floorMod(r.getInt("minute"),60))) else "근무 시작 기준 ${r.getInt("minute")}분";name.addView(text(desc,12,false,gray),inset(0,5,0,0));line.addView(name,LinearLayout.LayoutParams(0,-2,1f));val check=Switch(this@MainActivity).apply{isChecked=r.optBoolean("enabled",true);setOnCheckedChangeListener{_,on->val j=Engine.data(this@MainActivity);val rules=j.getJSONArray("rules");for(k in 0 until rules.length())if(rules.getJSONObject(k).getLong("id")==r.getLong("id"))rules.getJSONObject(k).put("enabled",on);Engine.save(this@MainActivity,j);Engine.schedule(this@MainActivity)}};line.addView(check);item.addView(line);item.setOnClickListener{ruleDialog(r.getLong("id"))};body.addView(item,inset(0,0,0,10))}
+  val arr=Engine.data(this).getJSONArray("rules");for(i in 0 until arr.length()){val r=arr.getJSONObject(i);val item=card();val line=layout(false).apply{gravity=Gravity.CENTER_VERTICAL};val name=layout();name.addView(text(r.getString("name"),16,true));val desc="${r.getString("shift")} · "+if(r.getString("mode")=="fixed")(when(r.getInt("minute")/1440){0->"당일 ";1->"다음 날 ";else->"이틀 뒤 "}+"%02d:%02d".format(Math.floorMod(r.getInt("minute"),1440)/60,Math.floorMod(r.getInt("minute"),60))) else "근무 시작 기준 ${r.getInt("minute")}분";name.addView(text(desc,12,false,gray),inset(0,5,0,0));val tone=AlarmAudio.spec(this,r);val summary=buildString{append(if(tone.uri==null)"무음" else tone.title);append(" · ").append(tone.volume).append("%");if(r.optBoolean("challenge",false))append(" · 미션")};name.addView(text(summary,11,false,gray),inset(0,3,0,0));line.addView(name,LinearLayout.LayoutParams(0,-2,1f));val check=Switch(this@MainActivity).apply{isChecked=r.optBoolean("enabled",true);setOnCheckedChangeListener{_,on->val j=Engine.data(this@MainActivity);val rules=j.getJSONArray("rules");for(k in 0 until rules.length())if(rules.getJSONObject(k).getLong("id")==r.getLong("id"))rules.getJSONObject(k).put("enabled",on);Engine.save(this@MainActivity,j);Engine.schedule(this@MainActivity)}};line.addView(check);item.addView(line);item.setOnClickListener{ruleDialog(r.getLong("id"))};body.addView(item,inset(0,0,0,10))}
  }
  private fun ruleDialog(id:Long?){
   val j=Engine.data(this);val arr=j.getJSONArray("rules")
@@ -223,6 +227,11 @@ class MainActivity:Activity(){
    override fun onNothingSelected(parent:AdapterView<*>?){}
   }
   updateMode()
+  // Per-alarm sound, volume and dismiss mission (draft is only written on 저장).
+  val draft=try{JSONObject(original?.toString()?:"{}")}catch(_:Exception){JSONObject()}
+  root.addView(text("이 알람의 소리와 미션",16,true),inset(0,22,0,3))
+  root.addView(text("알람마다 따로 정할 수 있어요. 지정하지 않으면 설정의 기본값을 따라요.",12,false,gray))
+  bindAlarmSettings(root,draft)
   val scroll=ScrollView(this).apply{addView(root)}
   val builder=AlertDialog.Builder(this).setTitle(if(id==null)"새 규칙" else "규칙 편집").setView(scroll).setNegativeButton("취소",null).setPositiveButton("저장",null)
   if(id!=null)builder.setNeutralButton("삭제"){_,_->
@@ -230,6 +239,7 @@ class MainActivity:Activity(){
    j.put("rules",out);Engine.save(this,j);Engine.schedule(this);showRules()
   }
   val dlg=builder.create()
+  dlg.setOnDismissListener{stopPreview()}
   dlg.setOnShowListener{
    dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
     try{
@@ -239,6 +249,7 @@ class MainActivity:Activity(){
      require(min in -2880..2880)
      val r=original?:JSONObject().put("id",System.nanoTime()).put("enabled",true)
      r.put("name",str).put("shift",Engine.shiftTypes(j)[shift.selectedItemPosition]).put("mode",if(fixed)"fixed" else "relative").put("minute",min)
+     copyAlarmSettings(draft,r)
      if(original==null)arr.put(r)
      Engine.save(this,j);Engine.schedule(this);dlg.dismiss();showRules()
     }catch(_:Exception){Toast.makeText(this,"이름과 시간을 확인해 주세요 (근무 기준 전후 48시간 이내)",Toast.LENGTH_LONG).show()}
@@ -313,30 +324,38 @@ class MainActivity:Activity(){
  }
  private fun stopPreview(){preview?.release();preview=null}
  override fun onPause(){stopPreview();super.onPause()}
- private fun pickRingtone(){
-  stopPreview()
+ private var audioPickTarget:((android.net.Uri,String)->Unit)?=null
+ private fun setDefaultTone(uri:android.net.Uri,title:String){
+  AlarmAudio.prefs(this).edit().putString("uri",uri.toString()).putString("title",title).apply()
+  showSettings()
+ }
+ private fun pickRingtone(existing:android.net.Uri?,onPicked:(android.net.Uri,String)->Unit){
+  stopPreview();audioPickTarget=onPicked
   val intent=Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE,android.media.RingtoneManager.TYPE_ALARM)
    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT,false)
    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT,true)
-   .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,AlarmAudio.uri(this))
-  try{startActivityForResult(intent,81)}catch(_:Exception){Toast.makeText(this,"기본 알람음 선택 화면을 열 수 없어요. 음악 파일을 선택해 주세요.",Toast.LENGTH_LONG).show()}
+   .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,existing?:AlarmAudio.defaultUri(this))
+  try{startActivityForResult(intent,81)}
+  catch(_:Exception){audioPickTarget=null;Toast.makeText(this,"기본 알람음 선택 화면을 열 수 없어요. 음악 파일을 선택해 주세요.",Toast.LENGTH_LONG).show()}
  }
- private fun pickMusic(){
-  stopPreview()
+ private fun pickMusic(onPicked:(android.net.Uri,String)->Unit){
+  stopPreview();audioPickTarget=onPicked
   val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-  try{startActivityForResult(intent,82)}catch(_:Exception){Toast.makeText(this,"음악 파일 선택 화면을 열 수 없어요",Toast.LENGTH_LONG).show()}
+  try{startActivityForResult(intent,82)}
+  catch(_:Exception){audioPickTarget=null;Toast.makeText(this,"음악 파일 선택 화면을 열 수 없어요",Toast.LENGTH_LONG).show()}
  }
  @Deprecated("Activity result compatibility")
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
   super.onActivityResult(requestCode,resultCode,data)
-  if(resultCode!=RESULT_OK)return
+  if(resultCode!=RESULT_OK){if(requestCode==81||requestCode==82)audioPickTarget=null;return}
   if(requestCode==81){
+   val target=audioPickTarget;audioPickTarget=null
    @Suppress("DEPRECATION")
    val uri=data?.getParcelableExtra<android.net.Uri>(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI)?:return
    val title=android.media.RingtoneManager.getRingtone(this,uri)?.getTitle(this)?:"선택한 알람음"
-   AlarmAudio.prefs(this).edit().putString("uri",uri.toString()).putString("title",title).apply();showSettings()
+   if(target!=null)target(uri,title) else setDefaultTone(uri,title)
   }else if(requestCode==83){
    val uri=data?.data?:return
    try{previewShiftPdf(ShiftPdfImport.parse(this,uri))}
@@ -344,27 +363,30 @@ class MainActivity:Activity(){
     .setMessage((e.message?:"이 PDF 형식은 아직 지원되지 않아요")+"\n텍스트가 들어 있는 표형 PDF부터 지원합니다.")
     .setPositiveButton("확인",null).show()}
   }else if(requestCode==82){
+   val target=audioPickTarget;audioPickTarget=null
    val uri=data?.data?:return
    try{
     contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
     var title="내 음악 파일"
     contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{cursor->if(cursor.moveToFirst())title=cursor.getString(0)}
-    AlarmAudio.prefs(this).edit().putString("uri",uri.toString()).putString("title",title).apply();showSettings()
+    if(target!=null)target(uri,title) else setDefaultTone(uri,title)
    }catch(_:Exception){Toast.makeText(this,"파일 접근 권한을 저장하지 못했어요. 다른 파일을 선택해 주세요.",Toast.LENGTH_LONG).show()}
   }
  }
+ /** Global alarm sound = the default that alarms without their own choice use. */
  private fun audioSettings():LinearLayout{
-  val prefs=AlarmAudio.prefs(this);val box=card()
-  box.addView(text("알람 소리와 진동",19,true))
-  box.addView(text(prefs.getString("title","휴대폰 기본 알람음")?:"휴대폰 기본 알람음",14,false,gray),inset(0,8,0,12))
-  box.addView(btn("휴대폰 알람음 선택"){pickRingtone()})
-  box.addView(btn("MP3 · 내 음악 파일 선택"){pickMusic()})
-  val volumeLabel=text("알람 음량 ${prefs.getInt("volume",80)}%",14,true)
+  val box=card()
+  box.addView(text("기본 알람 소리와 진동",19,true))
+  box.addView(text("알람별로 따로 정하지 않은 알람에 적용되는 값이에요. 새 알람의 기본값으로도 쓰여요.",12,false,gray),inset(0,7,0,10))
+  box.addView(text(AlarmAudio.defaultTitle(this),14,true),inset(0,0,0,8))
+  box.addView(btn("휴대폰 알람음 선택"){pickRingtone(null){uri,title->setDefaultTone(uri,title)}})
+  box.addView(btn("MP3 · 내 음악 파일 선택"){pickMusic{uri,title->setDefaultTone(uri,title)}})
+  val volumeLabel=text("기본 음량 ${AlarmAudio.defaultVolume(this)}%",14,true)
   box.addView(volumeLabel,inset(0,14,0,3))
-  val slider=SeekBar(this).apply{max=100;progress=prefs.getInt("volume",80)}
+  val slider=SeekBar(this).apply{max=100;progress=AlarmAudio.defaultVolume(this@MainActivity)}
   slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
    override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){
-    volumeLabel.text="알람 음량 $value%";prefs.edit().putInt("volume",value).apply();preview?.setVolume(value/100f,value/100f)
+    volumeLabel.text="기본 음량 $value%";AlarmAudio.prefs(this@MainActivity).edit().putInt("volume",value).apply();preview?.setVolume(value/100f,value/100f)
    }
    override fun onStartTrackingTouch(bar:SeekBar?){}
    override fun onStopTrackingTouch(bar:SeekBar?){}
@@ -374,8 +396,8 @@ class MainActivity:Activity(){
   box.addView(btn("휴대폰 알람 음량 조절"){
    getSystemService(android.media.AudioManager::class.java).adjustStreamVolume(android.media.AudioManager.STREAM_ALARM,android.media.AudioManager.ADJUST_SAME,android.media.AudioManager.FLAG_SHOW_UI)
   })
-  val vibration=Switch(this).apply{text="진동 사용";isChecked=prefs.getBoolean("vibrate",true)}
-  vibration.setOnCheckedChangeListener{_,enabled->prefs.edit().putBoolean("vibrate",enabled).apply()}
+  val vibration=Switch(this).apply{text="기본 진동 사용";isChecked=AlarmAudio.defaultVibrate(this@MainActivity)}
+  vibration.setOnCheckedChangeListener{_,enabled->AlarmAudio.prefs(this).edit().putBoolean("vibrate",enabled).apply()}
   box.addView(vibration,inset(0,12,0,8))
   val row=layout(false)
   row.addView(btn("소리 미리 듣기"){stopPreview();preview=AlarmAudio.play(this);if(preview==null)Toast.makeText(this,"알람음을 재생하지 못했어요",Toast.LENGTH_LONG).show()},LinearLayout.LayoutParams(0,-2,1f))
@@ -396,8 +418,7 @@ class MainActivity:Activity(){
    item.setOnClickListener{action()}
    body.addView(item,inset(0,0,0,12))
   }
-  section("알람 소리와 진동","알람음 · 음악 파일 · 음량 · 진동"){showAudioDialog()}
-  section("알람 해제 미션","문제 방식 · 난이도 · 적용할 알람"){showChallengeDialog()}
+  section("기본 알람 소리와 진동","새 알람 기본값 · 음악 파일 · 음량 · 진동"){showAudioDialog()}
   section("근무표 설정","반복 패턴 · 근무 유형 · 시작 시간"){showWorkSettingsDialog()}
   section("근무표 파일 가져오기","PDF 선택 · 이름 선택 · 미리보기"){pickShiftPdf()}
   section("권한 관리","전체 화면 · 정확한 알람 · 알림 권한"){showPermissionsDialog()}
@@ -408,6 +429,117 @@ class MainActivity:Activity(){
     .setPositiveButton("다시 예약"){_,_->Engine.schedule(this);Toast.makeText(this,"알람 예약을 갱신했습니다.",Toast.LENGTH_LONG).show()}
     .show()
   }
+ }
+ private val alarmSettingKeys=listOf("audioUri","audioTitle","volume","vibrate","challenge","challengeMode","challengeDifficulty")
+ private fun copyAlarmSettings(from:JSONObject,to:JSONObject){
+  for(key in alarmSettingKeys){
+   val value=if(from.has(key))from.opt(key) else null
+   if(value!=null)to.put(key,value) else to.remove(key)
+  }
+ }
+ /** Sound, volume, vibration and dismiss mission editor for ONE alarm. */
+ private fun bindAlarmSettings(box:LinearLayout,draft:JSONObject){
+  box.addView(text("알람음",13,true,gray),inset(0,16,0,3))
+  val toneLabel=text(AlarmAudio.spec(this,draft).title,15,true)
+  box.addView(toneLabel,inset(0,0,0,6))
+  fun updateTone(){toneLabel.text=AlarmAudio.spec(this@MainActivity,draft).title}
+  fun currentUri():android.net.Uri?{
+   if(!draft.has("audioUri"))return null
+   val raw=draft.optString("audioUri","")
+   if(raw.isBlank()||raw==AlarmAudio.SILENT)return null
+   return try{android.net.Uri.parse(raw)}catch(_:Exception){null}
+  }
+  box.addView(btn("알람음 변경"){
+   val items=arrayOf("기본값 사용 (${AlarmAudio.defaultTitle(this@MainActivity)})","휴대폰 알람음 선택","내 음악 파일 선택","무음")
+   AlertDialog.Builder(this@MainActivity).setTitle("이 알람의 알람음").setItems(items){_,which->
+    when(which){
+     0->{draft.remove("audioUri");draft.remove("audioTitle");updateTone();stopPreview()}
+     1->pickRingtone(currentUri()){uri,title->draft.put("audioUri",uri.toString());draft.put("audioTitle",title);updateTone()}
+     2->pickMusic{uri,title->draft.put("audioUri",uri.toString());draft.put("audioTitle",title);updateTone()}
+     3->{draft.put("audioUri",AlarmAudio.SILENT);draft.remove("audioTitle");updateTone();stopPreview()}
+    }
+   }.show()
+  })
+  val volumeLabel=text("",14,true)
+  fun updateVolumeLabel(){
+   val v=AlarmAudio.spec(this@MainActivity,draft).volume
+   volumeLabel.text="알람 음량 $v%"+(if(draft.has("volume"))"" else " (기본값)")
+  }
+  box.addView(volumeLabel,inset(0,16,0,3))
+  updateVolumeLabel()
+  val slider=SeekBar(this@MainActivity).apply{max=100;progress=AlarmAudio.spec(this@MainActivity,draft).volume}
+  slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+   override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){
+    if(!fromUser)return
+    draft.put("volume",value);volumeLabel.text="알람 음량 $value%"
+    preview?.setVolume(value/100f,value/100f)
+   }
+   override fun onStartTrackingTouch(bar:SeekBar?){}
+   override fun onStopTrackingTouch(bar:SeekBar?){}
+  })
+  box.addView(slider)
+  box.addView(btn("음량 기본값 따르기"){
+   draft.remove("volume");slider.progress=AlarmAudio.defaultVolume(this@MainActivity);updateVolumeLabel()
+  },inset(0,2,0,0))
+  val vibrate=Switch(this@MainActivity).apply{text="진동";isChecked=AlarmAudio.spec(this@MainActivity,draft).vibrate}
+  vibrate.setOnCheckedChangeListener{_,on->draft.put("vibrate",on)}
+  box.addView(vibrate,inset(0,10,0,0))
+
+  box.addView(text("알람 해제 미션",13,true,gray),inset(0,18,0,3))
+  val missionSwitch=Switch(this@MainActivity).apply{text="문제를 풀어야 알람이 꺼져요";isChecked=draft.optBoolean("challenge",false)}
+  box.addView(missionSwitch)
+  val missionBox=layout()
+  fun pickRow(label:String,values:List<String>,initial:Int,onPick:(Int)->Unit){
+   val row=layout(false).apply{gravity=Gravity.CENTER_VERTICAL}
+   row.addView(text(label,14,true),LinearLayout.LayoutParams(0,-2,1f))
+   val spinner=Spinner(this@MainActivity).apply{
+    adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,values)
+    setSelection(initial.coerceIn(0,values.lastIndex))
+    onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+     override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){onPick(position)}
+     override fun onNothingSelected(parent:AdapterView<*>?){}
+    }
+   }
+   row.addView(spinner);missionBox.addView(row,inset(0,6,0,0))
+  }
+  pickRow("정답 방식",listOf("객관식","주관식","랜덤"),draft.optInt("challengeMode",0)){draft.put("challengeMode",it)}
+  pickRow("문제 난이도",listOf("쉬움","보통","어려움"),draft.optInt("challengeDifficulty",0)){draft.put("challengeDifficulty",it)}
+  box.addView(missionBox)
+  missionBox.visibility=if(missionSwitch.isChecked)View.VISIBLE else View.GONE
+  missionSwitch.setOnCheckedChangeListener{_,on->
+   draft.put("challenge",on)
+   missionBox.visibility=if(on)View.VISIBLE else View.GONE
+   if(on)Toast.makeText(this@MainActivity,"문제를 푸는 동안에도 알람음은 계속 울려요",Toast.LENGTH_SHORT).show()
+  }
+
+  val previewRow=layout(false)
+  previewRow.addView(btn("미리 듣기"){
+   stopPreview()
+   val spec=AlarmAudio.spec(this@MainActivity,draft)
+   if(spec.uri==null)Toast.makeText(this@MainActivity,"무음으로 설정되어 있어요",Toast.LENGTH_SHORT).show()
+   else{preview=AlarmAudio.play(this@MainActivity,spec);if(preview==null)Toast.makeText(this@MainActivity,"알람음을 재생하지 못했어요",Toast.LENGTH_LONG).show()}
+  },LinearLayout.LayoutParams(0,-2,1f))
+  previewRow.addView(btn("정지"){stopPreview()},LinearLayout.LayoutParams(0,-2,1f))
+  box.addView(previewRow,inset(0,16,0,0))
+ }
+ private fun quickConfig():JSONObject{
+  val raw=getSharedPreferences("quick_alarm",0).getString("config",null)
+  return try{if(raw.isNullOrBlank())JSONObject() else JSONObject(raw)}catch(_:Exception){JSONObject()}
+ }
+ private fun quickSettingsDialog(){
+  val draft=JSONObject(quickConfig().toString())
+  val root=layout().apply{setPadding(dp(16),dp(6),dp(16),dp(8))}
+  root.addView(text("빠른 알람은 이 설정으로 울려요.",13,false,gray))
+  root.addView(text("저장한 설정은 다음에 예약하는 빠른 알람부터 적용돼요.",12,false,gray),inset(0,3,0,0))
+  bindAlarmSettings(root,draft)
+  val dialog=AlertDialog.Builder(this).setTitle("빠른 알람 설정").setView(ScrollView(this).apply{addView(root)})
+   .setNegativeButton("취소"){_,_->stopPreview()}
+   .setPositiveButton("저장"){_,_->
+    getSharedPreferences("quick_alarm",0).edit().putString("config",draft.toString()).apply()
+    stopPreview();showHome()
+   }.create()
+  dialog.setOnDismissListener{stopPreview()}
+  dialog.show()
  }
  private fun pickShiftPdf(){
   val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -467,7 +599,7 @@ class MainActivity:Activity(){
   val scroll=ScrollView(this)
   val root=layout().apply{setPadding(dp(14),dp(8),dp(14),dp(8))}
   root.addView(audioSettings());scroll.addView(root)
-  AlertDialog.Builder(this).setTitle("알람 소리와 진동").setView(scroll)
+  AlertDialog.Builder(this).setTitle("기본 알람 소리와 진동").setView(scroll)
    .setPositiveButton("닫기"){_,_->stopPreview();showSettings()}.show()
  }
  private fun showWorkSettingsDialog(){
@@ -497,54 +629,4 @@ class MainActivity:Activity(){
   })
   AlertDialog.Builder(this).setTitle("권한 관리").setView(root).setPositiveButton("닫기",null).show()
  }
- private fun showChallengeDialog(){
-  val options=getSharedPreferences("alarm_options",0)
-  val root=layout().apply{setPadding(dp(14),dp(8),dp(14),dp(8))}
-  val enabled=Switch(this).apply{
-   text="문제를 풀어야 알람 종료"
-   isChecked=options.getBoolean("math_to_dismiss",false)
-   setOnCheckedChangeListener{_,value->options.edit().putBoolean("math_to_dismiss",value).apply()}
-  }
-  root.addView(enabled)
-  fun pick(label:String,key:String,values:List<String>){
-   val row=layout(false).apply{gravity=Gravity.CENTER_VERTICAL}
-   row.addView(text(label,15,true),LinearLayout.LayoutParams(0,-2,1f))
-   val spinner=Spinner(this).apply{
-    adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,values)
-    setSelection(options.getInt(key,0).coerceIn(0,values.lastIndex))
-    onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
-     override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){options.edit().putInt(key,position).apply()}
-     override fun onNothingSelected(parent:AdapterView<*>?){}
-    }
-   }
-   row.addView(spinner)
-   root.addView(row,inset(0,15,0,5))
-  }
-  pick("정답 방식","math_mode",listOf("객관식","주관식","랜덤"))
-  pick("문제 난이도","math_difficulty",listOf("쉬움","보통","어려움"))
-  val rules=Engine.data(this).getJSONArray("rules")
-  val entries=mutableListOf<Pair<String,String>>()
-  for(k in 0 until rules.length()){
-   val rule=rules.getJSONObject(k)
-   entries.add(rule.getLong("id").toString() to ("${rule.optString("shift")} · ${rule.optString("name")}"))
-  }
-  entries.add("quick" to "빠른 알람")
-  val choose=btn("적용할 알람 선택"){
-   val chosen=options.getStringSet("math_alarm_keys",null)?.toMutableSet()
-     ?:entries.map{it.first}.toMutableSet()
-   val checked=BooleanArray(entries.size){chosen.contains(entries[it].first)}
-   AlertDialog.Builder(this).setTitle("미션 적용할 알람 선택")
-    .setMultiChoiceItems(entries.map{it.second}.toTypedArray(),checked){_,index,isChecked->
-     if(isChecked)chosen.add(entries[index].first) else chosen.remove(entries[index].first)
-    }
-    .setNegativeButton("취소",null)
-    .setPositiveButton("적용"){_,_->options.edit().putStringSet("math_alarm_keys",chosen).apply()}
-    .show()
-  }
-  root.addView(choose,inset(0,17,0,6))
-  root.addView(text("선택한 알람에만 문제를 적용합니다. 전체 스위치를 끄면 모든 알람이 일반 종료 방식으로 동작해요.",12,false,gray))
-  val scroll=ScrollView(this).apply{addView(root)}
-  AlertDialog.Builder(this).setTitle("알람 해제 미션").setView(scroll).setPositiveButton("닫기",null).show()
- }
-
 }
