@@ -35,8 +35,8 @@ class RingingActivity:Activity(){
   bg.addView(title)
   if(intent.getBooleanExtra("challenge",false)){
    val prefs=getSharedPreferences("alarm_options",0)
-   val difficulty=prefs.getInt("math_difficulty",0).coerceIn(0,2)
-   val configuredMode=prefs.getInt("math_mode",0).coerceIn(0,2)
+   val difficulty=intent.getIntExtra("challenge_difficulty",-1).let{if(it in 0..2)it else prefs.getInt("math_difficulty",0).coerceIn(0,2)}
+   val configuredMode=intent.getIntExtra("challenge_mode",-1).let{if(it in 0..2)it else prefs.getInt("math_mode",0).coerceIn(0,2)}
    val multipleChoice=if(configuredMode==2) Random.nextBoolean() else configuredMode==0
    val limit=when(difficulty){0->10;1->25;else->60}
    val a=Random.nextInt(2,limit+1)
