@@ -6,7 +6,15 @@ android { namespace = "com.shiftalarm.app"; compileSdk = 35
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
- testOptions { unitTests.isReturnDefaultValues = true }
+ testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true
+  unitTests.all {
+   // Use a pre-downloaded Robolectric runtime when one is present (offline/CI sandboxes);
+   // otherwise Robolectric fetches it into its usual cache.
+   val deps = layout.buildDirectory.dir("robolectric-deps").get().asFile
+   if (deps.isDirectory) it.systemProperty("robolectric.dependency.dir", deps.absolutePath)
+   it.maxHeapSize = "1500m"
+  }
+ }
 }
 
 dependencies {
@@ -15,4 +23,5 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
