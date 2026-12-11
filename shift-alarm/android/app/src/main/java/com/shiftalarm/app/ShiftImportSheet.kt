@@ -85,7 +85,7 @@ class ShiftImportSheet(
             setPadding(dp(18), dp(12), dp(18), dp(14))
         }
 
-        root.addView(text("${roster.year ?: year}년 ${roster.month ?: month} 근무표", 12, false, gray))
+        root.addView(text("읽은 근무표", 12, false, gray))
         if (!fileName.isNullOrBlank()) root.addView(text(fileName, 11, false, gray), margins(0, 2, 0, 8))
 
         // Month, in case the file did not say it clearly.

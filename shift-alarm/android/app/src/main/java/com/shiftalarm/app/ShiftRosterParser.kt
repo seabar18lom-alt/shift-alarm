@@ -209,15 +209,16 @@ object ShiftRosterParser {
 
         data class Placed(val item: Item, val row: Int, val col: Int, val value: Int)
         val placed = mutableListOf<Placed>()
-        var skipped = 0
+        var unplaced = 0
         for ((rowIndex, row) in rows.withIndex()) {
             for (item in row) {
                 val value = item.text.toIntOrNull() ?: continue
-                val column = nearestColumn(columns, item.cx, pitch) ?: run { skipped++; null } ?: continue
+                val column = nearestColumn(columns, item.cx, pitch) ?: run { unplaced++; null } ?: continue
                 placed.add(Placed(item, rowIndex, column.index, value))
             }
         }
         if (placed.size < 8) return null
+        if (unplaced > 2) notes += "칸 위치를 찾지 못한 숫자 ${unplaced}개는 건너뛰었어요."
 
         // The date of the top-left cell: date = base + 7 * row + column.
         val votes = mutableMapOf<Int, Int>()
@@ -242,9 +243,10 @@ object ShiftRosterParser {
         val cellRow = mutableMapOf<Int, Int>()
         val cellColumn = mutableMapOf<Int, Column>()
         val mismatched = mutableListOf<String>()
+        var outside = 0
         for (p in placed.sortedWith(compareBy({ it.row }, { it.col }))) {
             val date = dateOf(p)
-            if (date !in 1..maxDay) { skipped++; continue }
+            if (date !in 1..maxDay) { outside++; continue }
             if (p.value != date && mismatched.size < 2) {
                 mismatched += "${month}월 ${date}일 칸에 '${p.item.text}'라고 적혀 있어 ${date}일로 읽었어요."
             }
@@ -254,7 +256,7 @@ object ShiftRosterParser {
             cells[date] = mutableListOf()
         }
         if (cells.size < max(7, maxDay / 3)) return null
-        if (skipped > 0) notes += "지난달·다음 달 칸 ${skipped}개는 건너뛰었어요."
+        if (outside > 0) notes += "이 달이 아닌 칸 ${outside}개는 건너뛰었어요."
         notes += mismatched
 
         // Fill each date with the words written inside its cell.
@@ -380,7 +382,6 @@ object ShiftRosterParser {
 
         val pitch = spacing(header.map { it.second.cx }) ?: return null
         val firstX = header.first().second.cx
-        val lastX = header.last().second.cx
         val headerY = headerRow.map { it.cy }.average().toFloat()
 
         val nameItems = items.filter { item ->
