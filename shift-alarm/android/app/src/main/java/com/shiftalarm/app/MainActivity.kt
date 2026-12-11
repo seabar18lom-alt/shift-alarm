@@ -562,8 +562,10 @@ class MainActivity:Activity(){
      if(roster.isEmpty)showImportProblem(roster.notes)
      else{
       val saved=getSharedPreferences("shift_import",0).getString("name",null)
+      val current=Engine.data(this)
       ShiftImportSheet(this,roster,roster.year?:now.year,roster.month?:now.monthValue,
-       Engine.shiftTypes(Engine.data(this)),saved,ShiftRosterReader.displayName(this,uri)
+       Engine.shiftTypes(current),saved,ShiftRosterReader.displayName(this,uri),
+       existingShift={y,m,d->Engine.shift(current,LocalDate.of(y,m,d))}
       ){year,rosterMonth,shifts,person->applyRoster(year,rosterMonth,shifts,person)}.show()
      }
     }.onFailure{showImportProblem(listOfNotNull(it.message))}
@@ -602,7 +604,8 @@ class MainActivity:Activity(){
   month=YearMonth.of(year,rosterMonth)
   selected=first?:month.atDay(1)
   showHome()
-  Toast.makeText(this,"${year}년 ${rosterMonth}월 ${applied}일 근무를 반영했어요",Toast.LENGTH_LONG).show()
+  val rest=month.lengthOfMonth()-applied
+  Toast.makeText(this,"${year}년 ${rosterMonth}월 ${applied}일 근무를 반영했어요"+(if(rest>0)" · ${rest}일은 그대로 뒀어요" else ""),Toast.LENGTH_LONG).show()
  }
  private fun showAudioDialog(){
   val scroll=ScrollView(this)

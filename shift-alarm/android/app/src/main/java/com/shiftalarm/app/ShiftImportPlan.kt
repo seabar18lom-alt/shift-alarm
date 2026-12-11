@@ -1,6 +1,7 @@
 package com.shiftalarm.app
 
 import java.time.LocalDate
+import java.time.YearMonth
 
 /**
  * Turns a parsed roster into the day-by-day duties that will be written to the calendar.
@@ -64,6 +65,45 @@ object ShiftImportPlan {
     /** What each raw word means by default (null = not recognized, the user must choose). */
     fun defaultMapping(labels: List<String>): Map<String, String?> =
         labels.associateWith { ShiftLabels.canonical(it) }
+
+    /** How many days each raw word covers, so the confirmation screen can show the cost of a mapping. */
+    fun daysByLabel(assignments: Map<Int, String>): Map<String, List<Int>> =
+        assignments.entries.groupBy({ it.value }, { it.key })
+            .mapValues { (_, days) -> days.sorted() }
+
+    /**
+     * Days of the month this import will not write: the cell was not read, its word was left
+     * at "적용 안 함", or the user set the day back to "적용 안 함". These are the days where the
+     * calendar keeps showing the repeat pattern.
+     */
+    fun unreadDays(
+        assignments: Map<Int, String>,
+        mapping: Map<String, String?>,
+        year: Int,
+        month: Int,
+        manual: Map<Int, String?> = emptyMap()
+    ): List<Int> = (1..lengthOf(year, month)).filter { day ->
+        if (manual.containsKey(day)) return@filter manual[day] == null
+        val raw = assignments[day] ?: return@filter true
+        val target = if (mapping.containsKey(raw)) mapping[raw] else ShiftLabels.canonical(raw)
+        target == null
+    }
+
+    /** What the calendar already shows on each day, used to explain the days left unwritten. */
+    fun leftovers(unreadDays: List<Int>, existing: (day: Int) -> String?): Map<Int, String> =
+        unreadDays.mapNotNull { day -> existing(day)?.let { day to it } }.toMap()
+
+    /**
+     * Shift types that would stay on the calendar although the file never showed them
+     * ("사진에는 오프·나이트뿐인데 주간이 남는다"): the repeat pattern showing through.
+     */
+    fun foreignShifts(resolved: Map<Int, String>, leftovers: Map<Int, String>): Map<String, Int> {
+        val imported = resolved.values.toSet()
+        return leftovers.values.filter { it !in imported }.groupingBy { it }.eachCount()
+    }
+
+    private fun lengthOf(year: Int, month: Int): Int =
+        runCatching { YearMonth.of(year, month).lengthOfMonth() }.getOrDefault(31)
 
     /**
      * Final import: day of month -> app shift type. Days whose word is not mapped are left out,
