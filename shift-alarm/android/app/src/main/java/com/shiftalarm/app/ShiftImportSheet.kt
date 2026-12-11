@@ -87,9 +87,15 @@ class ShiftImportSheet(
 
     private fun usableShiftTypes(): List<String> = (appShiftTypes + ShiftLabels.known).distinct()
 
-    /** A calendar that belongs to one person: every day should carry a duty. */
-    private fun isPersonalCalendar(): Boolean =
-        subjects.size <= 1 && (subject?.key == ShiftImportPlan.SINGLE)
+    /**
+     * A roster that belongs to one person — a calendar without names, or a table row for one name.
+     * Every day should carry a duty there, so a day without one was not read.
+     */
+    private fun isPersonalCalendar(): Boolean = when {
+        roster.people.isNotEmpty() -> roster.people.size == 1
+        subjects.size > 1 -> false
+        else -> subject?.key == ShiftImportPlan.SINGLE
+    }
 
     fun show() {
         val assignments = assignments()
