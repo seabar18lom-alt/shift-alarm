@@ -358,10 +358,7 @@ class MainActivity:Activity(){
    if(target!=null)target(uri,title) else setDefaultTone(uri,title)
   }else if(requestCode==83){
    val uri=data?.data?:return
-   try{previewShiftPdf(ShiftPdfImport.parse(this,uri))}
-   catch(e:Exception){AlertDialog.Builder(this).setTitle("근무표를 읽지 못했어요")
-    .setMessage((e.message?:"이 PDF 형식은 아직 지원되지 않아요")+"\n텍스트가 들어 있는 표형 PDF부터 지원합니다.")
-    .setPositiveButton("확인",null).show()}
+   readShiftFile(uri)
   }else if(requestCode==82){
    val target=audioPickTarget;audioPickTarget=null
    val uri=data?.data?:return
@@ -420,7 +417,7 @@ class MainActivity:Activity(){
   }
   section("기본 알람 소리와 진동","새 알람 기본값 · 음악 파일 · 음량 · 진동"){showAudioDialog()}
   section("근무표 설정","반복 패턴 · 근무 유형 · 시작 시간"){showWorkSettingsDialog()}
-  section("근무표 파일 가져오기","PDF 선택 · 이름 선택 · 미리보기"){pickShiftPdf()}
+  section("근무표 가져오기","사진·PDF · 이름 선택 · 확인 후 적용"){pickShiftFile()}
   section("권한 관리","전체 화면 · 정확한 알람 · 알림 권한"){showPermissionsDialog()}
   section("알람 관리","알람 다시 예약 (확인 후 실행)"){
    AlertDialog.Builder(this).setTitle("알람을 다시 예약할까요?")
@@ -541,59 +538,71 @@ class MainActivity:Activity(){
   dialog.setOnDismissListener{stopPreview()}
   dialog.show()
  }
- private fun pickShiftPdf(){
+ private fun pickShiftFile(){
   val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-   .setType("application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+   .setType("*/*")
+   .putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/pdf","image/*"))
+   .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
   try{startActivityForResult(intent,83)}
-  catch(_:Exception){Toast.makeText(this,"PDF 파일 선택 화면을 열지 못했어요",Toast.LENGTH_LONG).show()}
+  catch(_:Exception){Toast.makeText(this,"파일 선택 화면을 열지 못했어요",Toast.LENGTH_LONG).show()}
  }
- private fun previewShiftPdf(result:ShiftPdfImport.Result){
-  val names=result.names.toTypedArray()
-  AlertDialog.Builder(this).setTitle("근무표에서 내 이름 선택")
-   .setItems(names){_,index->previewPersonShifts(result,names[index])}
-   .setNegativeButton("취소",null).show()
- }
- private fun previewPersonShifts(result:ShiftPdfImport.Result,person:String){
-  val parsed=result.assignments.associate{assignment->
-   val type=when(person){
-    assignment.daytime->"주간"
-    assignment.nighttime->"야간"
-    else->"휴무"
+ /** Reads the picked photo/PDF off the main thread, then opens the confirmation sheet. */
+ private fun readShiftFile(uri:android.net.Uri){
+  val busy=AlertDialog.Builder(this).setTitle("근무표를 읽는 중")
+   .setMessage("사진이나 PDF에서 글자를 찾고 있어요. 잠시만 기다려 주세요.")
+   .setCancelable(false).create()
+  busy.show()
+  val now=YearMonth.now()
+  Thread{
+   val outcome=runCatching{ShiftRosterReader.read(this,uri,now.year,now.monthValue)}
+   runOnUiThread{
+    busy.dismiss()
+    if(isFinishing||isDestroyed)return@runOnUiThread
+    outcome.onSuccess{roster->
+     if(roster.isEmpty)showImportProblem(roster.notes)
+     else{
+      val saved=getSharedPreferences("shift_import",0).getString("name",null)
+      ShiftImportSheet(this,roster,roster.year?:now.year,roster.month?:now.monthValue,
+       Engine.shiftTypes(Engine.data(this)),saved,ShiftRosterReader.displayName(this,uri)
+      ){year,rosterMonth,shifts,person->applyRoster(year,rosterMonth,shifts,person)}.show()
+     }
+    }.onFailure{showImportProblem(listOfNotNull(it.message))}
    }
-   assignment.date to type
+  }.start()
+ }
+ private fun showImportProblem(reasons:List<String>){
+  AlertDialog.Builder(this).setTitle("근무표를 읽지 못했어요")
+   .setMessage((if(reasons.isEmpty())"" else reasons.joinToString("\n")+"\n\n")+
+    "· 달력 모양 사진이나 근무 시간표 PDF를 골라 주세요.\n"+
+    "· 사진이 흐리면 밝은 곳에서 다시 찍거나 화면을 캡처해 주세요.\n"+
+    "· 글자가 들어 있는 PDF가 가장 정확해요.")
+   .setPositiveButton("확인",null).show()
+ }
+ /** Writes the confirmed duties into the calendar as per-day overrides. */
+ private fun applyRoster(year:Int,rosterMonth:Int,shifts:Map<Int,String>,person:String?){
+  val j=Engine.data(this)
+  val types=j.optJSONArray("customShifts")?:JSONArray()
+  val existing=Engine.shiftTypes(j).toMutableList()
+  val times=j.optJSONObject("shiftTimes")?:JSONObject()
+  for(type in shifts.values.distinct()){
+   if(type!=ShiftLabels.OFF&&type !in existing){types.put(type);existing.add(type)}
+   ShiftLabels.defaultStart(type)?.let{start->if(!times.has(type))times.put(type,start)}
   }
-  val total=parsed.values.groupingBy{it}.eachCount()
-  val preview=layout().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
-  preview.addView(text("$person · ${result.year}년 ${result.month}월",17,true))
-  preview.addView(text("주간 ${total["주간"]?:0}일 · 야간 ${total["야간"]?:0}일 · 휴무 ${total["휴무"]?:0}일",13,false,gray),inset(0,8,0,9))
-  val scroll=ScrollView(this)
-  val lines=layout()
-  for((day,type) in parsed){
-   lines.addView(text("${day.dayOfMonth}일   $type",14,false,when(type){"주간"->blue;"야간"->Color.rgb(118,81,181);else->gray}),inset(0,2,0,2))
+  j.put("customShifts",types);j.put("shiftTimes",times)
+  val overrides=j.getJSONObject("overrides")
+  var applied=0
+  var first:LocalDate?=null
+  for((day,shift) in shifts){
+   val date=runCatching{LocalDate.of(year,rosterMonth,day)}.getOrNull()?:continue
+   overrides.put(date.toString(),shift);applied++
+   if(first==null||date.isBefore(first!!))first=date
   }
-  scroll.addView(lines)
-  preview.addView(scroll,LinearLayout.LayoutParams(-1,dp(280)))
-  preview.addView(text("PDF에서 읽지 못한 날짜는 변경하지 않아요. 적용하기 전에 일정을 반드시 확인하세요.",12,false,gray),inset(0,9,0,0))
-  AlertDialog.Builder(this).setTitle("근무표 적용 전 미리보기").setView(preview)
-   .setNegativeButton("취소",null)
-   .setPositiveButton("이 근무표 적용"){_,_->
-    val j=Engine.data(this)
-    val existing=Engine.shiftTypes(j)
-    val types=j.optJSONArray("customShifts")?:JSONArray()
-    for(type in listOf("주간","야간"))if(type !in existing)types.put(type)
-    j.put("customShifts",types)
-    val times=j.optJSONObject("shiftTimes")?:JSONObject()
-    if(!times.has("주간"))times.put("주간",480)
-    if(!times.has("야간"))times.put("야간",1200)
-    j.put("shiftTimes",times)
-    val overrides=j.getJSONObject("overrides")
-    for((day,type) in parsed)overrides.put(day.toString(),type)
-    Engine.save(this,j);Engine.schedule(this)
-    month=YearMonth.of(result.year,result.month)
-    selected=parsed.keys.firstOrNull()?:selected
-    showHome()
-    Toast.makeText(this,"${parsed.size}일 근무표를 반영했어요",Toast.LENGTH_LONG).show()
-   }.show()
+  Engine.save(this,j);Engine.schedule(this)
+  if(!person.isNullOrBlank())getSharedPreferences("shift_import",0).edit().putString("name",person).apply()
+  month=YearMonth.of(year,rosterMonth)
+  selected=first?:month.atDay(1)
+  showHome()
+  Toast.makeText(this,"${year}년 ${rosterMonth}월 ${applied}일 근무를 반영했어요",Toast.LENGTH_LONG).show()
  }
  private fun showAudioDialog(){
   val scroll=ScrollView(this)
