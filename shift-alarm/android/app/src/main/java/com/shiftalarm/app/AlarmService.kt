@@ -30,6 +30,8 @@ class AlarmService:Service(){
   val difficulty=config?.optInt("challengeDifficulty",legacy.getInt("math_difficulty",0))?.coerceIn(0,2)?:legacy.getInt("math_difficulty",0).coerceIn(0,2)
   val screen=Intent(this,RingingActivity::class.java).putExtra("title",intent.getStringExtra("title")?:"근무 알람")
    .putExtra("challenge",challenge).putExtra("challenge_mode",mode).putExtra("challenge_difficulty",difficulty)
+   // The ringing screen shows the alarm's scheduled time and shift, not the moment it rang.
+   .putExtra("time",intent.getLongExtra("time",0L)).putExtra("shift",config?.optString("shift","").orEmpty())
    .putExtra("session",session).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
   val open=PendingIntent.getActivity(this,0,screen,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   val stop=PendingIntent.getService(this,1,Intent(this,AlarmService::class.java).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

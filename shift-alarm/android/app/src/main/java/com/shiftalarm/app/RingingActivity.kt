@@ -1,14 +1,17 @@
 package com.shiftalarm.app
 
 import android.app.*
-import android.os.*
 import android.content.*
-import android.graphics.Color
-import android.graphics.Typeface
+import android.os.*
 import android.view.*
-import android.widget.*
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.random.Random
 
+/**
+ * 알람이 울릴 때 잠금화면 위에 뜨는 해제 화면.
+ * 배경·색·버튼 모양은 설정에서 고른 테마(AlarmTheme)를 따르고, 그림은 RingingScreen 이 그린다.
+ */
 class RingingActivity:Activity(){
  private fun sessionValid():Boolean { val prefs=getSharedPreferences("alarm_session",0);return prefs.getBoolean("active",false)&&prefs.getString("id",null)==intent.getStringExtra("session") }
  override fun onResume(){super.onResume();if(!sessionValid())finishAndRemoveTask()}
@@ -19,70 +22,53 @@ class RingingActivity:Activity(){
   setShowWhenLocked(true)
   setTurnScreenOn(true)
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-  val bg=LinearLayout(this).apply{
-   orientation=LinearLayout.VERTICAL
-   gravity=Gravity.CENTER
-   setBackgroundColor(Color.rgb(24,44,89))
-   setPadding(32,32,32,32)
-  }
-  val h=TextView(this).apply{text="⏰  교대알람";textSize=21f;setTextColor(Color.rgb(174,200,255));gravity=Gravity.CENTER}
-  val title=TextView(this).apply{
-   text=intent.getStringExtra("title")?:"근무 알람"
-   textSize=33f;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.WHITE)
-   gravity=Gravity.CENTER;setPadding(0,30,0,50)
-  }
-  bg.addView(h)
-  bg.addView(title)
-  if(intent.getBooleanExtra("challenge",false)){
-   val prefs=getSharedPreferences("alarm_options",0)
-   val difficulty=intent.getIntExtra("challenge_difficulty",-1).let{if(it in 0..2)it else prefs.getInt("math_difficulty",0).coerceIn(0,2)}
-   val configuredMode=intent.getIntExtra("challenge_mode",-1).let{if(it in 0..2)it else prefs.getInt("math_mode",0).coerceIn(0,2)}
-   val multipleChoice=if(configuredMode==2) Random.nextBoolean() else configuredMode==0
-   val limit=when(difficulty){0->10;1->25;else->60}
-   val a=Random.nextInt(2,limit+1)
-   val b=Random.nextInt(2,limit+1)
-   val operation=when(difficulty){0->Random.nextInt(2);else->Random.nextInt(3)}
-   val answer=when(operation){0->a+b;1->a*b;else->a-b}
-   val symbol=when(operation){0->"+";1->"×";else->"−"}
-   val problem=TextView(this).apply{
-    text="문제를 풀면 알람이 꺼집니다.\n$a $symbol $b = ?"
-    textSize=22f;setTextColor(Color.WHITE);gravity=Gravity.CENTER
+  val theme=AlarmTheme.current(this)
+  val palette=theme.palette(this)
+  // 해제 화면은 테마 색을 고정으로 쓴다 — 시스템 다크 모드에 반전되지 않게.
+  window.statusBarColor=palette.statusBar
+  window.navigationBarColor=palette.navBar
+  @Suppress("DEPRECATION")
+  window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+  val mission=if(intent.getBooleanExtra("challenge",false))mission() else null
+  setContentView(RingingScreen.build(this,theme,content(),mission){stop()})
+ }
+ /** 예정 시각과 규칙 이름, 근무 유형. 예정 시각을 모르면 지금 시각으로 대신한다. */
+ private fun content():RingingScreen.Content{
+  val scheduled=intent.getLongExtra("time",0L).let{if(it>0)it else System.currentTimeMillis()}
+  val at=Instant.ofEpochMilli(scheduled).atZone(ZoneId.systemDefault()).toLocalTime()
+  val hour12=when{at.hour==0->12;at.hour>12->at.hour-12;else->at.hour}
+  return RingingScreen.Content(
+   title=intent.getStringExtra("title")?.takeIf{it.isNotBlank()}?:"근무 알람",
+   chip=intent.getStringExtra("shift")?.trim()?.takeIf{it.isNotEmpty()&&it!="휴무"},
+   dayPart=if(at.hour<12)"오전" else "오후",
+   clock="%d:%02d".format(hour12,at.minute)
+  )
+ }
+ private fun mission():RingingScreen.Mission{
+  val prefs=getSharedPreferences("alarm_options",0)
+  val difficulty=intent.getIntExtra("challenge_difficulty",-1).let{if(it in 0..2)it else prefs.getInt("math_difficulty",0).coerceIn(0,2)}
+  val configuredMode=intent.getIntExtra("challenge_mode",-1).let{if(it in 0..2)it else prefs.getInt("math_mode",0).coerceIn(0,2)}
+  val multipleChoice=if(configuredMode==2) Random.nextBoolean() else configuredMode==0
+  val limit=when(difficulty){0->10;1->25;else->60}
+  val a=Random.nextInt(2,limit+1)
+  val b=Random.nextInt(2,limit+1)
+  val operation=when(difficulty){0->Random.nextInt(2);else->Random.nextInt(3)}
+  val answer=when(operation){0->a+b;1->a*b;else->a-b}
+  val symbol=when(operation){0->"+";1->"×";else->"−"}
+  val options=if(multipleChoice){
+   val values=mutableSetOf(answer)
+   while(values.size<4){
+    val delta=Random.nextInt(1,12)*(if(Random.nextBoolean())1 else -1)
+    values.add(answer+delta)
    }
-   bg.addView(problem)
-   if(multipleChoice){
-    val options=mutableSetOf(answer)
-    while(options.size<4){
-     val delta=Random.nextInt(1,12)*(if(Random.nextBoolean())1 else -1)
-     options.add(answer+delta)
-    }
-    val grid=GridLayout(this).apply{columnCount=2}
-    for(value in options.shuffled()){
-     val button=Button(this).apply{text=value.toString();textSize=21f}
-     button.setOnClickListener{
-      if(value==answer){stop();finish()}
-      else Toast.makeText(this,"오답이에요. 다시 선택하세요.",Toast.LENGTH_SHORT).show()
-     }
-     grid.addView(button,GridLayout.LayoutParams().apply{width=0;height=150;columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)})
-    }
-    bg.addView(grid,LinearLayout.LayoutParams(-1,-2))
-   }else{
-    val field=EditText(this).apply{
-     hint="정답 입력";inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
-     setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY);gravity=Gravity.CENTER
-    }
-    val submit=Button(this).apply{text="정답 확인 · 알람 종료";textSize=18f}
-    submit.setOnClickListener{
-     if(field.text.toString().toIntOrNull()==answer){stop();finish()}
-     else {field.error="정답이 아니에요";field.selectAll()}
-    }
-    bg.addView(field,LinearLayout.LayoutParams(-1,-2))
-    bg.addView(submit,LinearLayout.LayoutParams(-1,160))
-   }
-  }else{
-   val dismiss=Button(this).apply{text="알람 종료";textSize=20f;setOnClickListener{stop();finish()}}
-   bg.addView(dismiss,LinearLayout.LayoutParams(-1,160))
-  }
-  setContentView(bg)
+   values.shuffled()
+  }else null
+  return RingingScreen.Mission(
+   lead="문제를 풀면 알람이 꺼집니다.",
+   left=a.toString(),symbol=symbol,right=b.toString(),
+   options=options,submitLabel="정답 확인 · 알람 종료",
+   correct={input->if(input?.trim()?.toIntOrNull()==answer){stop();true}else false}
+  )
  }
  private fun stop(){getSharedPreferences("alarm_session",0).edit().putBoolean("active",false).commit();startService(Intent(this,AlarmService::class.java).setAction(AlarmService.STOP));finishAndRemoveTask()}
 }
