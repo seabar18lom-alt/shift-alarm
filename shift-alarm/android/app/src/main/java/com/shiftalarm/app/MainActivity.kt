@@ -416,6 +416,7 @@ class MainActivity:Activity(){
    body.addView(item,inset(0,0,0,12))
   }
   section("기본 알람 소리와 진동","새 알람 기본값 · 음악 파일 · 음량 · 진동"){showAudioDialog()}
+  section("알람 해제 화면 테마","지금: ${AlarmTheme.current(this).label} · 3종 중 선택"){showThemeDialog()}
   section("근무표 설정","반복 패턴 · 근무 유형 · 시작 시간"){showWorkSettingsDialog()}
   section("근무표 가져오기","사진·PDF · 이름 선택 · 확인 후 적용"){pickShiftFile()}
   section("권한 관리","전체 화면 · 정확한 알람 · 알림 권한"){showPermissionsDialog()}
@@ -613,6 +614,44 @@ class MainActivity:Activity(){
   root.addView(audioSettings());scroll.addView(root)
   AlertDialog.Builder(this).setTitle("기본 알람 소리와 진동").setView(scroll)
    .setPositiveButton("닫기"){_,_->stopPreview();showSettings()}.show()
+ }
+ /** 알람 해제 화면 테마(A·B·C)를 고르는 설정. 고른 값은 다음 알람부터 바로 적용된다. */
+ private fun showThemeDialog(){
+  val themes=AlarmTheme.entries
+  val current=AlarmTheme.current(this)
+  var picked=current
+  val root=layout().apply{setPadding(dp(18),dp(8),dp(18),dp(2))}
+  root.addView(text("알람이 울릴 때 뜨는 화면의 배경과 해제 버튼 모양이에요. 다음 알람부터 적용됩니다.",12,false,gray))
+  val rows=mutableListOf<LinearLayout>()
+  for(theme in themes){
+   val palette=theme.palette(this)
+   val spec=palette.button
+   val swatch=View(this).apply{
+    background=if(spec.gradient!=null)palette.gradient(spec.gradient,9f)else palette.solid(spec.bg,9f,spec.stroke,1f)
+   }
+   val radio=RadioButton(this).apply{isChecked=theme==picked;isClickable=false;isFocusable=false}
+   val labels=layout()
+   labels.addView(text(theme.label,16,true))
+   labels.addView(text(theme.summary,12,false,gray),inset(0,3,0,0))
+   val row=layout(false).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(11),dp(2),dp(11))}
+   row.addView(radio,LinearLayout.LayoutParams(-2,-2))
+   row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+   row.addView(swatch,LinearLayout.LayoutParams(dp(46),dp(30)).apply{leftMargin=dp(10)})
+   row.setOnClickListener{
+    picked=theme
+    rows.forEachIndexed{index,item->(item.getChildAt(0) as RadioButton).isChecked=themes[index]==theme}
+   }
+   rows.add(row)
+   root.addView(row,inset(0,0,0,3))
+  }
+  val dialog=AlertDialog.Builder(this).setTitle("알람 해제 화면 테마").setView(ScrollView(this).apply{addView(root)})
+   .setNegativeButton("취소",null)
+   .setPositiveButton("저장"){_,_->
+    AlarmTheme.save(this,picked)
+    Toast.makeText(this,if(picked==current)"'${picked.label}' 테마를 쓰고 있어요" else "'${picked.label}' 테마로 저장했어요 · 다음 알람부터 적용됩니다",Toast.LENGTH_SHORT).show()
+    showSettings()
+   }.create()
+  dialog.show()
  }
  private fun showWorkSettingsDialog(){
   val root=layout().apply{setPadding(dp(14),dp(12),dp(14),dp(12))}
