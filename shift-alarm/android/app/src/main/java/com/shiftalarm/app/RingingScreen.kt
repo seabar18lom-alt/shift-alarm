@@ -312,6 +312,7 @@ object RingingScreen {
    background=RippleDrawable(ColorStateList.valueOf(0x40FFFFFF),p.ovalGradient(spec.gradient ?: intArrayOf(spec.bg)),p.oval(0xFFFFFFFF.toInt()))
    elevation=p.dp(spec.elevation)
    isClickable=true;isFocusable=true
+   contentDescription=label
    setOnClickListener{onClick()}
   }
   val content=TextView(a).apply{
